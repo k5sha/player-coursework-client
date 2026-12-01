@@ -1,4 +1,4 @@
-package ua.kpi.musicplayer.persistence;
+package ua.kpi.musicplayer.model;
 
 import ua.kpi.musicplayer.audio.equalizer.Equalizer;
 import ua.kpi.musicplayer.audio.queue.PlaybackQueue;

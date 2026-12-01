@@ -1,7 +1,8 @@
-package ua.kpi.musicplayer.persistence;
+package ua.kpi.musicplayer.repository;
 
 import ua.kpi.musicplayer.audio.equalizer.Equalizer;
 import ua.kpi.musicplayer.audio.queue.PlaybackQueue;
+import ua.kpi.musicplayer.model.PlayerSnapshot;
 
 import java.io.IOException;
 import java.io.InputStream;

@@ -33,7 +33,7 @@ import ua.kpi.musicplayer.model.MediaInfoFormatter;
 import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.Track;
 import ua.kpi.musicplayer.sync.TrackSyncClient;
-import ua.kpi.musicplayer.util.MediaSummaryFormatter;
+import ua.kpi.musicplayer.model.MediaSummaryFormatter;
 import ua.kpi.musicplayer.view.MainViewContext;
 import ua.kpi.musicplayer.viewmodel.MusicPlayerViewModel;
 

@@ -1,4 +1,4 @@
-package ua.kpi.musicplayer.persistence.repository;
+package ua.kpi.musicplayer.repository;
 
 import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.Track;

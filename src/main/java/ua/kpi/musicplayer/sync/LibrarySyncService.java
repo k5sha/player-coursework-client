@@ -2,8 +2,8 @@ package ua.kpi.musicplayer.sync;
 
 import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.Track;
-import ua.kpi.musicplayer.persistence.TrackCatalogService;
-import ua.kpi.musicplayer.persistence.repository.TrackStorage;
+import ua.kpi.musicplayer.service.TrackCatalogService;
+import ua.kpi.musicplayer.repository.TrackStorage;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

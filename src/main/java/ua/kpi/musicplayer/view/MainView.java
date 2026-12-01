@@ -19,7 +19,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import ua.kpi.musicplayer.model.Track;
-import ua.kpi.musicplayer.persistence.PlayerSnapshotStorage;
+import ua.kpi.musicplayer.repository.PlayerSnapshotStorage;
 import ua.kpi.musicplayer.sync.PlaylistSyncResult;
 import ua.kpi.musicplayer.sync.TrackSyncResult;
 import ua.kpi.musicplayer.view.component.EqualizerPane;

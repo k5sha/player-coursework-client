@@ -1,8 +1,8 @@
-package ua.kpi.musicplayer.persistence;
+package ua.kpi.musicplayer.service;
 
 import ua.kpi.musicplayer.audio.metadata.AudioMetadataReader;
 import ua.kpi.musicplayer.model.Track;
-import ua.kpi.musicplayer.persistence.repository.TrackStorage;
+import ua.kpi.musicplayer.repository.TrackStorage;
 import ua.kpi.musicplayer.sync.TrackSyncClient;
 
 import java.io.IOException;

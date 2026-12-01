@@ -1,8 +1,4 @@
-package ua.kpi.musicplayer.util;
-
-import ua.kpi.musicplayer.model.MediaInfoFormatter;
-import ua.kpi.musicplayer.model.RadioStation;
-import ua.kpi.musicplayer.model.Track;
+package ua.kpi.musicplayer.model;
 
 public class MediaSummaryFormatter implements MediaInfoFormatter {
 

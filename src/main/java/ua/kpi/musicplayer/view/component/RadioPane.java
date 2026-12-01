@@ -12,7 +12,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import ua.kpi.musicplayer.model.MediaInfoFormatter;
 import ua.kpi.musicplayer.model.RadioStation;
-import ua.kpi.musicplayer.util.MediaSummaryFormatter;
+import ua.kpi.musicplayer.model.MediaSummaryFormatter;
 import ua.kpi.musicplayer.view.MainViewContext;
 import ua.kpi.musicplayer.viewmodel.MusicPlayerViewModel;
 
