@@ -3,10 +3,12 @@ package ua.kpi.musicplayer.viewmodel;
 import ua.kpi.musicplayer.audio.engine.SimpleAudioPlayer;
 import ua.kpi.musicplayer.audio.equalizer.Equalizer;
 import ua.kpi.musicplayer.audio.queue.PlaybackQueue;
+import ua.kpi.musicplayer.config.AppConfig;
 import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.RadioStation;
 import ua.kpi.musicplayer.model.Track;
 import ua.kpi.musicplayer.model.PlayerSnapshot;
+import ua.kpi.musicplayer.repository.PlayerSnapshotStorage;
 import ua.kpi.musicplayer.service.TrackCatalogService;
 import ua.kpi.musicplayer.repository.TrackStorage;
 import ua.kpi.musicplayer.radio.RadioBrowserClient;
@@ -18,29 +20,50 @@ import ua.kpi.musicplayer.sync.TrackSyncResult;
 import ua.kpi.musicplayer.sync.TrackUploadResult;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 public class MusicPlayerViewModel {
 
+    private static final int MAX_STREAM_RECONNECTS = 3;
+
     private final SimpleAudioPlayer player = new SimpleAudioPlayer();
     private final PlaybackQueue queue = new PlaybackQueue();
-    private final TrackStorage storage = new TrackStorage();
+    private final TrackStorage storage;
     private final RadioBrowserClient radioBrowserClient = new RadioBrowserClient();
     private final List<PlayerStateListener> listeners = new CopyOnWriteArrayList<>();
+    private final AppConfig config;
+    private final PlayerSnapshotStorage snapshotStorage;
+    private final TrackCatalogService.QueueAccess queueAccess;
 
     private final TrackCatalogService catalog;
-    private final LibrarySyncService syncService;
+    private LibrarySyncService syncService;
 
     private volatile String currentStreamUrl;
     private Consumer<Boolean> onTrackFinished;
+    private Consumer<Throwable> onPlaybackError;
+    private final Set<String> failedTrackLocations = new HashSet<>();
+    private int streamReconnectAttempts;
+    private volatile boolean streamRetryCancelled;
+    private boolean handlingSynchronousPlay;
     private long activePlaylistId = -1;
     private long viewedPlaylistId = -1;
     private long defaultPlaylistId = -1;
 
     public MusicPlayerViewModel() {
-        TrackCatalogService.QueueAccess queueAccess = new TrackCatalogService.QueueAccess() {
+        this(AppConfig.load(new String[0]));
+    }
+
+    public MusicPlayerViewModel(AppConfig config) {
+        this.config = config;
+        this.storage = new TrackStorage(config.dbPath());
+        this.snapshotStorage = new PlayerSnapshotStorage(config.stateFile());
+        this.queueAccess = new TrackCatalogService.QueueAccess() {
             @Override
             public List<Track> getTracks() {
                 return queue.getTracks();
@@ -58,9 +81,24 @@ public class MusicPlayerViewModel {
         };
 
         catalog = new TrackCatalogService(storage, queueAccess);
-        syncService = new LibrarySyncService(storage, new TrackSyncClient(),
-                new PlaylistSyncClient(), catalog, queueAccess,
+        syncService = createSyncService();
+        player.setOnTrackError(this::handlePlaybackError);
+    }
+
+    private LibrarySyncService createSyncService() {
+        return new LibrarySyncService(storage, new TrackSyncClient(config.serverUrl()),
+                new PlaylistSyncClient(config.serverUrl()), catalog, queueAccess,
                 this::getDefaultPlaylistId, this::addTracksAndSave);
+    }
+
+    public String getServerUrl() {
+        return config.serverUrl();
+    }
+
+    public void setServerUrl(String serverUrl) {
+        config.updateServerUrl(serverUrl);
+        syncService = createSyncService();
+        notifyListeners();
     }
 
     public void addListener(PlayerStateListener listener) {
@@ -346,14 +384,31 @@ public class MusicPlayerViewModel {
             return null;
         }
         currentStreamUrl = null;
+        streamRetryCancelled = false;
         syncService.prepareTrackFile(track);
-        player.play(track);
+        try {
+            startPlayer(track);
+        } catch (RuntimeException e) {
+            return recoverFromPlaybackError(track, e);
+        }
+        failedTrackLocations.clear();
+        streamReconnectAttempts = 0;
         notifyListeners();
         return track;
     }
 
+    private void startPlayer(Track track) {
+        handlingSynchronousPlay = true;
+        try {
+            player.play(track);
+        } finally {
+            handlingSynchronousPlay = false;
+        }
+    }
+
     public boolean playStream(String url) {
         currentStreamUrl = null;
+        streamRetryCancelled = false;
         if (url == null || url.isBlank()) {
             return false;
         }
@@ -362,9 +417,111 @@ public class MusicPlayerViewModel {
         boolean started = player.playUrl(streamUrl);
         if (started) {
             currentStreamUrl = streamUrl;
+            streamReconnectAttempts = 0;
         }
         notifyListeners();
         return started;
+    }
+
+    private Track recoverFromPlaybackError(Track failed, Throwable error) {
+        markFailed(failed);
+        notifyPlaybackError(error);
+
+        int totalTracks = queue.getTracks().size();
+        for (int attempt = 0; attempt < totalTracks; attempt++) {
+            if (!queue.hasNext()) {
+                break;
+            }
+            queue.next();
+            Track candidate = queue.getCurrentTrack();
+            if (candidate == null || isFailed(candidate)) {
+                continue;
+            }
+
+            currentStreamUrl = null;
+            syncService.prepareTrackFile(candidate);
+            try {
+                startPlayer(candidate);
+            } catch (RuntimeException nextError) {
+                markFailed(candidate);
+                notifyPlaybackError(nextError);
+                continue;
+            }
+
+            failedTrackLocations.clear();
+            streamReconnectAttempts = 0;
+            notifyListeners();
+            return candidate;
+        }
+
+        player.stop();
+        currentStreamUrl = null;
+        notifyPlaybackError(new IllegalStateException(
+                "Не вдалося відтворити жодного треку з черги — можливо, всі файли пошкоджені"));
+        notifyListeners();
+        return null;
+    }
+
+    private void handlePlaybackError(Throwable error) {
+        if (handlingSynchronousPlay) {
+            return;
+        }
+        String streamUrl = currentStreamUrl;
+        if (streamUrl != null) {
+            currentStreamUrl = null;
+            notifyPlaybackError(error);
+
+            if (streamRetryCancelled || streamReconnectAttempts >= MAX_STREAM_RECONNECTS) {
+                player.stop();
+                notifyPlaybackError(new IllegalStateException(
+                        "Не вдалося відновити потік після " + MAX_STREAM_RECONNECTS + " спроб"));
+                notifyListeners();
+                return;
+            }
+
+            int attempt = ++streamReconnectAttempts;
+            notifyPlaybackError(new IllegalStateException(
+                    "Повторне підключення до потоку (" + attempt + "/" + MAX_STREAM_RECONNECTS + ")..."));
+
+            CompletableFuture.runAsync(() -> {
+                if (streamRetryCancelled) {
+                    return;
+                }
+                try {
+                    if (player.playUrl(streamUrl)) {
+                        currentStreamUrl = streamUrl;
+                        streamReconnectAttempts = 0;
+                        notifyListeners();
+                    } else {
+                        handlePlaybackError(new IllegalStateException("Потік не відновився"));
+                    }
+                } catch (RuntimeException retryError) {
+                    handlePlaybackError(retryError);
+                }
+            });
+            return;
+        }
+
+        recoverFromPlaybackError(queue.getCurrentTrack(), error);
+    }
+
+    private void markFailed(Track track) {
+        if (track != null && track.getLocation() != null) {
+            failedTrackLocations.add(track.getLocation());
+        }
+    }
+
+    private boolean isFailed(Track track) {
+        return track != null
+                && track.getLocation() != null
+                && failedTrackLocations.contains(track.getLocation());
+    }
+
+    private void notifyPlaybackError(Throwable error) {
+        Consumer<Throwable> handler = onPlaybackError;
+        if (handler != null && error != null) {
+            handler.accept(error);
+        }
     }
 
     public String getCurrentStreamUrl() {
@@ -386,6 +543,9 @@ public class MusicPlayerViewModel {
 
     public void stop() {
         currentStreamUrl = null;
+        streamRetryCancelled = true;
+        streamReconnectAttempts = 0;
+        failedTrackLocations.clear();
         player.stop();
         notifyListeners();
     }
@@ -393,6 +553,10 @@ public class MusicPlayerViewModel {
     public void setOnTrackFinished(Consumer<Boolean> onTrackFinished) {
         this.onTrackFinished = onTrackFinished;
         player.setOnTrackFinished(this::handleTrackFinished);
+    }
+
+    public void setOnPlaybackError(Consumer<Throwable> onPlaybackError) {
+        this.onPlaybackError = onPlaybackError;
     }
 
     private void handleTrackFinished() {
@@ -465,8 +629,20 @@ public class MusicPlayerViewModel {
         return player.getEqualizer().getBandGainDb(band);
     }
 
-    public void setBandGainDb(int band, float gainDb) {
-        player.getEqualizer().setBandGainDb(band, gainDb);
+    public boolean setBandGainDb(int band, float gainDb) {
+        return player.getEqualizer().setBandGainDb(band, gainDb);
+    }
+
+    public void saveSession() {
+        try {
+            snapshotStorage.save(createSnapshot());
+        } catch (RuntimeException e) {
+            System.err.println("[STATE] Не вдалося створити знімок стану: " + e.getMessage());
+        }
+    }
+
+    public Optional<PlayerSnapshot> loadSession() {
+        return snapshotStorage.load();
     }
 
     public PlayerSnapshot createSnapshot() {
@@ -475,6 +651,7 @@ public class MusicPlayerViewModel {
             bands[band] = player.getEqualizer().getBandGainDb(band);
         }
         return new PlayerSnapshot(
+                getActivePlaylistId(),
                 queue.getCurrentIndex(),
                 queue.getRepeatMode(),
                 queue.isShuffle(),
@@ -486,6 +663,14 @@ public class MusicPlayerViewModel {
     public void restoreFromSnapshot(PlayerSnapshot snapshot) {
         if (snapshot == null) {
             return;
+        }
+
+        long savedPlaylistId = snapshot.getActivePlaylistId();
+        if (savedPlaylistId > 0 && playlistExists(savedPlaylistId)) {
+            activePlaylistId = savedPlaylistId;
+            viewedPlaylistId = savedPlaylistId;
+            queue.clear();
+            queue.addTracks(storage.loadTracks(savedPlaylistId));
         }
 
         queue.setCurrentIndex(snapshot.getCurrentIndex());
@@ -504,6 +689,15 @@ public class MusicPlayerViewModel {
                         ? snapshot.getPositionSeconds()
                         : 0);
         notifyListeners();
+    }
+
+    private boolean playlistExists(long playlistId) {
+        for (Playlist playlist : storage.loadPlaylists()) {
+            if (playlist.getId() == playlistId) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public double getCurrentPositionSeconds() {

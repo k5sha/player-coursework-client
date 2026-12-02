@@ -31,7 +31,7 @@ public class QueueTrackCursor implements TrackCursor {
             return true;
         }
         if (shuffle) {
-            return tracks.size() > 1;
+            return !tracks.isEmpty();
         }
         if (repeatMode == PlaybackQueue.RepeatMode.ALL) {
             return true;

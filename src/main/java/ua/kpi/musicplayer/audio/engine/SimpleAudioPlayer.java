@@ -15,10 +15,12 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 public class SimpleAudioPlayer {
 
     private static final int BUFFER_SIZE = 8 * 1024;
+    private static final long[] STREAM_RETRY_DELAYS_MS = {1000L, 2000L, 4000L};
 
     private final Object pauseLock = new Object();
     private final Equalizer equalizer = new Equalizer();
@@ -28,6 +30,7 @@ public class SimpleAudioPlayer {
     private volatile boolean paused;
     private volatile float volume = 1.0f;
     private volatile Runnable onTrackFinished;
+    private volatile Consumer<Throwable> onTrackError;
     private volatile long positionMs;
     private volatile long durationMs;
     private volatile boolean canSeek;
@@ -69,6 +72,7 @@ public class SimpleAudioPlayer {
             closeQuietly(input);
             canSeek = false;
             currentFile = null;
+            notifyPlaybackError(e);
             throw new IllegalStateException("Не вдалося відтворити файл: " + file, e);
         }
     }
@@ -91,8 +95,8 @@ public class SimpleAudioPlayer {
 
         AudioInputStream input = null;
         try {
-            input = AudioSystem.getAudioInputStream(URI.create(streamUrl).toURL());
-            if (playRequest.get() != request) {
+            input = openStreamWithRetry(streamUrl, request);
+            if (input == null || playRequest.get() != request) {
                 closeQuietly(input);
                 return false;
             }
@@ -105,6 +109,40 @@ public class SimpleAudioPlayer {
         } catch (UnsupportedAudioFileException | LineUnavailableException | IOException e) {
             closeQuietly(input);
             throw new IllegalStateException("Не вдалося відтворити потік: " + streamUrl, e);
+        }
+    }
+
+    private AudioInputStream openStreamWithRetry(String streamUrl, long request)
+            throws UnsupportedAudioFileException, IOException {
+        IOException lastIoError = null;
+        for (int attempt = 0; attempt <= STREAM_RETRY_DELAYS_MS.length; attempt++) {
+            if (playRequest.get() != request) {
+                return null;
+            }
+            try {
+                return AudioSystem.getAudioInputStream(URI.create(streamUrl).toURL());
+            } catch (UnsupportedAudioFileException e) {
+                if (!(e.getCause() instanceof IOException)) {
+                    throw e;
+                }
+                lastIoError = (IOException) e.getCause();
+            } catch (IOException e) {
+                lastIoError = e;
+            }
+            if (attempt < STREAM_RETRY_DELAYS_MS.length) {
+                sleepBeforeRetry(STREAM_RETRY_DELAYS_MS[attempt]);
+            }
+        }
+        throw lastIoError == null
+                ? new IOException("Не вдалося відкрити потік: " + streamUrl)
+                : lastIoError;
+    }
+
+    private static void sleepBeforeRetry(long delayMs) {
+        try {
+            Thread.sleep(delayMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -376,6 +414,17 @@ public class SimpleAudioPlayer {
         this.onTrackFinished = onTrackFinished;
     }
 
+    public void setOnTrackError(Consumer<Throwable> onTrackError) {
+        this.onTrackError = onTrackError;
+    }
+
+    private void notifyPlaybackError(Throwable error) {
+        Consumer<Throwable> callback = onTrackError;
+        if (callback != null && error != null) {
+            callback.accept(error);
+        }
+    }
+
     private void applyVolume(SourceDataLine dataLine) {
         if (dataLine == null || !dataLine.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
             return;
@@ -399,6 +448,7 @@ public class SimpleAudioPlayer {
         long bytesPerSecond = (long) (format.getFrameRate() * format.getFrameSize());
         long processedBytes = 0;
         boolean finishedNaturally = false;
+        Throwable playbackError = null;
         try {
             if (!paused) {
                 dataLine.start();
@@ -427,8 +477,10 @@ public class SimpleAudioPlayer {
             if (playing) {
                 dataLine.drain();
             }
-        } catch (IOException | IllegalStateException ignored) {
-            // Відтворення зупинено викликом stop()
+        } catch (IOException | IllegalStateException e) {
+            if (playing && playbackThread == Thread.currentThread()) {
+                playbackError = e;
+            }
         } finally {
             boolean active = playbackThread == Thread.currentThread();
             if (active) {
@@ -441,7 +493,9 @@ public class SimpleAudioPlayer {
             closeQuietly(input);
             dataLine.close();
 
-            if (finishedNaturally && active) {
+            if (playbackError != null && active) {
+                notifyPlaybackError(playbackError);
+            } else if (finishedNaturally && active) {
                 Runnable callback = onTrackFinished;
                 if (callback != null) {
                     callback.run();
