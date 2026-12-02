@@ -3,6 +3,8 @@ package ua.kpi.musicplayer.repository;
 import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.Track;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -29,6 +31,15 @@ public class TrackStorage {
 
     public TrackStorage(Path databasePath) {
         this.databasePath = databasePath;
+        Path parent = databasePath.toAbsolutePath().getParent();
+        if (parent != null) {
+            try {
+                Files.createDirectories(parent);
+            } catch (IOException e) {
+                throw new IllegalStateException(
+                        "Не вдалося створити каталог для бази даних: " + parent, e);
+            }
+        }
     }
 
     public List<Playlist> loadPlaylists() {

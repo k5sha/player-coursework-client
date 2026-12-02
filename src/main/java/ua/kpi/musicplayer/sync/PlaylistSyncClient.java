@@ -10,6 +10,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import ua.kpi.musicplayer.config.AppConfig;
+import ua.kpi.musicplayer.util.RetryPolicy;
+
 public class PlaylistSyncClient {
 
     private static final int CONNECT_TIMEOUT_SECONDS = 3;
@@ -21,11 +24,12 @@ public class PlaylistSyncClient {
             .build();
 
     public PlaylistSyncClient() {
-        this("http://localhost:8080");
+        this(AppConfig.DEFAULT_SERVER_URL);
     }
 
     public PlaylistSyncClient(String apiBase) {
-        String base = apiBase == null || apiBase.isBlank() ? "http://localhost:8080" : apiBase.trim();
+        String base = apiBase == null || apiBase.isBlank()
+                ? AppConfig.DEFAULT_SERVER_URL : apiBase.trim();
         this.apiBase = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
     }
 
@@ -54,14 +58,10 @@ public class PlaylistSyncClient {
     }
 
     private HttpResponse<String> send(HttpRequest request) {
-        try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new IllegalStateException("Сервер недоступний за адресою " + apiBase, e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Запит до сервера перервано", e);
-        }
+        return RetryPolicy.execute(
+                "HTTP " + request.method() + " " + request.uri(),
+                () -> httpClient.send(request,
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)));
     }
 
     private static void checkStatus(HttpResponse<String> response, int... expectedCodes) {

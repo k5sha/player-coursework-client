@@ -1,6 +1,8 @@
 package ua.kpi.musicplayer.sync;
 
+import ua.kpi.musicplayer.config.AppConfig;
 import ua.kpi.musicplayer.model.Track;
+import ua.kpi.musicplayer.util.RetryPolicy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -32,11 +34,12 @@ public class TrackSyncClient {
             .build();
 
     public TrackSyncClient() {
-        this("http://localhost:8080");
+        this(AppConfig.DEFAULT_SERVER_URL);
     }
 
     public TrackSyncClient(String apiBase) {
-        String base = apiBase == null || apiBase.isBlank() ? "http://localhost:8080" : apiBase.trim();
+        String base = apiBase == null || apiBase.isBlank()
+                ? AppConfig.DEFAULT_SERVER_URL : apiBase.trim();
         this.apiBase = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
     }
 
@@ -113,15 +116,9 @@ public class TrackSyncClient {
                     .GET()
                     .build();
 
-            HttpResponse<Path> response;
-            try {
-                response = httpClient.send(request, HttpResponse.BodyHandlers.ofFile(temp));
-            } catch (IOException e) {
-                throw new IllegalStateException("Сервер недоступний за адресою " + apiBase, e);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Запит до сервера перервано", e);
-            }
+            HttpResponse<Path> response = RetryPolicy.execute(
+                    "download track " + id,
+                    () -> httpClient.send(request, HttpResponse.BodyHandlers.ofFile(temp)));
 
             if (response.statusCode() != 200) {
                 Files.deleteIfExists(temp);
@@ -165,7 +162,7 @@ public class TrackSyncClient {
                 .timeout(Duration.ofSeconds(FILE_TIMEOUT_SECONDS))
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
                 .build();
-        HttpResponse<String> response = send(request);
+        HttpResponse<String> response = send(request, false);
         checkStatus(response, 200, 201);
 
         Track uploaded = parseTrack(response.body());
@@ -217,13 +214,24 @@ public class TrackSyncClient {
     }
 
     private HttpResponse<String> send(HttpRequest request) {
+        return send(request, true);
+    }
+
+    private HttpResponse<String> send(HttpRequest request, boolean retry) {
         try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new IllegalStateException("Сервер недоступний за адресою " + apiBase, e);
+            if (retry) {
+                return RetryPolicy.execute(
+                        "HTTP " + request.method() + " " + request.uri(),
+                        () -> httpClient.send(request,
+                                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)));
+            }
+            return httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Запит до сервера перервано", e);
+        } catch (IOException e) {
+            throw new IllegalStateException("Сервер недоступний за адресою " + apiBase, e);
         }
     }
 

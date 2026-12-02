@@ -1,6 +1,7 @@
 package ua.kpi.musicplayer.radio;
 
 import ua.kpi.musicplayer.model.RadioStation;
+import ua.kpi.musicplayer.util.RetryPolicy;
 
 import java.io.IOException;
 import java.net.URI;
@@ -47,19 +48,14 @@ public class RadioBrowserClient {
                 .GET()
                 .build();
 
-        try {
-            HttpResponse<String> response = httpClient.send(
-                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() != 200) {
-                throw new IllegalStateException("Radio Browser повернув код " + response.statusCode());
-            }
-            return parseStations(response.body());
-        } catch (IOException e) {
-            throw new IllegalStateException("Не вдалося звернутися до Radio Browser", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Пошук станцій перервано", e);
+        HttpResponse<String> response = RetryPolicy.execute(
+                "Radio Browser " + path,
+                () -> httpClient.send(request,
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Radio Browser повернув код " + response.statusCode());
         }
+        return parseStations(response.body());
     }
 
     private static String encode(String text) {
