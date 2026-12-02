@@ -15,6 +15,7 @@ public final class AudioMetadataReader {
     public static Track read(File file) {
         Track track = new Track();
         track.setLocation(file.getAbsolutePath());
+        track.setFileName(file.getName());
 
         try {
             AudioFileFormat fileFormat = AudioSystem.getAudioFileFormat(file);
@@ -30,7 +31,23 @@ public final class AudioMetadataReader {
             // Формат не підтримується
         }
 
+        if (track.getTitle() == null || track.getTitle().isBlank()) {
+            String fallbackTitle = Track.normalizeFileName(
+                    fileNameWithoutExtension(file.getName()));
+            if (!fallbackTitle.isEmpty()) {
+                track.setTitle(fallbackTitle);
+            }
+        }
+
         return track;
+    }
+
+    private static String fileNameWithoutExtension(String name) {
+        if (name == null) {
+            return "";
+        }
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
     }
 
     private static String text(Map<String, Object> properties, String key) {

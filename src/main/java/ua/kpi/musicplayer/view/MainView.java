@@ -5,9 +5,11 @@ import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextInputControl;
+import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.KeyEvent;
@@ -17,9 +19,9 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.util.Duration;
 import ua.kpi.musicplayer.model.Track;
-import ua.kpi.musicplayer.repository.PlayerSnapshotStorage;
 import ua.kpi.musicplayer.sync.PlaylistSyncResult;
 import ua.kpi.musicplayer.sync.TrackSyncResult;
 import ua.kpi.musicplayer.view.component.EqualizerPane;
@@ -31,17 +33,19 @@ import ua.kpi.musicplayer.viewmodel.MusicPlayerViewModel;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 public class MainView extends BorderPane implements MainViewContext {
 
     private final MusicPlayerViewModel viewModel;
-    private final PlayerSnapshotStorage snapshotStorage = new PlayerSnapshotStorage();
 
     private final ToggleButton libraryTab = new ToggleButton("[1] Бібліотека");
     private final ToggleButton radioTab = new ToggleButton("[2] Радіо");
     private final ToggleButton equalizerTab = new ToggleButton("[3] Еквалайзер");
     private final Button serverIndicator = new Button("Сервер: офлайн");
+    private final Button themeButton = new Button("[Тема: світла]");
+    private final Button serverSettingsButton = new Button("[Адреса]");
 
     private final LibraryPane libraryPane;
     private final RadioPane radioPane;
@@ -58,6 +62,8 @@ public class MainView extends BorderPane implements MainViewContext {
     private int blinkTick;
     private int activeTab;
     private boolean syncRunning;
+    private boolean lightTheme = true;
+    private String currentStylesheet = "styles-light.css";
 
     public MainView(MusicPlayerViewModel viewModel) {
         this.viewModel = viewModel;
@@ -78,6 +84,10 @@ public class MainView extends BorderPane implements MainViewContext {
 
         serverIndicator.getStyleClass().addAll("srv-indicator", "srv-offline");
         serverIndicator.setOnAction(event -> runBackgroundSync(true));
+        themeButton.getStyleClass().add("tab-button");
+        themeButton.setOnAction(event -> toggleTheme());
+        serverSettingsButton.getStyleClass().add("tab-button");
+        serverSettingsButton.setOnAction(event -> openServerSettings());
 
         libraryPane = new LibraryPane(this, viewModel);
         radioPane = new RadioPane(this, viewModel);
@@ -111,6 +121,8 @@ public class MainView extends BorderPane implements MainViewContext {
                 Platform.runLater(() -> playerControlBar.onTrackFinished(streamFinished)));
         viewModel.addListener(state ->
                 Platform.runLater(() -> playerControlBar.updateFromState(state)));
+        viewModel.setOnPlaybackError(error ->
+                Platform.runLater(() -> playerControlBar.onPlaybackError(error)));
 
         loadSavedTracks();
         playerControlBar.updateModeControls();
@@ -188,14 +200,60 @@ public class MainView extends BorderPane implements MainViewContext {
     }
 
     public void saveSnapshot() {
-        snapshotStorage.save(viewModel.createSnapshot());
+        viewModel.saveSession();
+    }
+
+    @Override
+    public String stylesheetUrl() {
+        return ViewSupport.stylesheetUrl(currentStylesheet);
+    }
+
+    private void toggleTheme() {
+        lightTheme = !lightTheme;
+        currentStylesheet = lightTheme ? "styles-light.css" : "styles.css";
+        themeButton.setText(lightTheme ? "[Тема: світла]" : "[Тема: темна]");
+        applyTheme();
+    }
+
+    private void applyTheme() {
+        Scene scene = getScene();
+        if (scene == null) {
+            return;
+        }
+        scene.setFill(Color.web(lightTheme ? "#FFFFFF" : "#0d1117"));
+        scene.getStylesheets().setAll(stylesheetUrl());
+    }
+
+    private void openServerSettings() {
+        TextInputDialog dialog = new TextInputDialog(viewModel.getServerUrl());
+        dialog.setTitle("Адреса сервера");
+        dialog.setHeaderText("Вкажіть URL медіасервера, наприклад http://localhost:8080");
+        dialog.setContentText("URL:");
+        if (getScene() != null) {
+            dialog.initOwner(getScene().getWindow());
+        }
+        dialog.getDialogPane().getStylesheets().add(stylesheetUrl());
+
+        Optional<String> result = dialog.showAndWait();
+        if (result.isEmpty()) {
+            return;
+        }
+
+        try {
+            viewModel.setServerUrl(result.get());
+            setStatus("Адресу сервера змінено: " + viewModel.getServerUrl());
+            runBackgroundSync(true);
+        } catch (RuntimeException e) {
+            setStatus("Некоректна адреса сервера: " + e.getMessage());
+        }
     }
 
     private HBox createHeader() {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        HBox header = new HBox(8, libraryTab, radioTab, equalizerTab, spacer, serverIndicator);
+        HBox header = new HBox(8, libraryTab, radioTab, equalizerTab,
+                spacer, themeButton, serverSettingsButton, serverIndicator);
         header.getStyleClass().add("header");
         header.setAlignment(Pos.CENTER_LEFT);
         return header;
@@ -243,8 +301,8 @@ public class MainView extends BorderPane implements MainViewContext {
     private void loadSavedTracks() {
         try {
             List<Track> savedTracks = viewModel.loadSavedTracks();
-            libraryPane.refreshPlaylists();
             restoreSavedSnapshot();
+            libraryPane.refreshPlaylists();
             libraryPane.refreshRows(true);
             playerControlBar.updateNowPlayingFromQueue();
             setStatus("Бібліотека: " + savedTracks.size() + " треків");
@@ -254,7 +312,7 @@ public class MainView extends BorderPane implements MainViewContext {
     }
 
     private void restoreSavedSnapshot() {
-        snapshotStorage.load().ifPresent(snapshot -> {
+        viewModel.loadSession().ifPresent(snapshot -> {
             try {
                 viewModel.restoreFromSnapshot(snapshot);
                 playerControlBar.syncVolumeFromViewModel();

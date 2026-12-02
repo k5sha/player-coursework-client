@@ -23,6 +23,7 @@ public class EqualizerPane extends VBox {
     private final Slider lowEqSlider;
     private final Slider midEqSlider;
     private final Slider highEqSlider;
+    private boolean updatingControls;
 
     public EqualizerPane(MainViewContext context, MusicPlayerViewModel viewModel) {
         this.context = context;
@@ -34,6 +35,7 @@ public class EqualizerPane extends VBox {
 
         presetBox.getItems().setAll(Equalizer.Preset.values());
         presetBox.setValue(Equalizer.Preset.FLAT);
+        presetBox.setPromptText("Власний");
         presetBox.setOnAction(event -> {
             Equalizer.Preset preset = presetBox.getValue();
             if (preset == null) {
@@ -48,9 +50,14 @@ public class EqualizerPane extends VBox {
     }
 
     public void updateControls() {
-        lowEqSlider.setValue(viewModel.getBandGainDb(Equalizer.LOW_BAND));
-        midEqSlider.setValue(viewModel.getBandGainDb(Equalizer.MID_BAND));
-        highEqSlider.setValue(viewModel.getBandGainDb(Equalizer.HIGH_BAND));
+        updatingControls = true;
+        try {
+            lowEqSlider.setValue(viewModel.getBandGainDb(Equalizer.LOW_BAND));
+            midEqSlider.setValue(viewModel.getBandGainDb(Equalizer.MID_BAND));
+            highEqSlider.setValue(viewModel.getBandGainDb(Equalizer.HIGH_BAND));
+        } finally {
+            updatingControls = false;
+        }
     }
 
     private void buildPage() {
@@ -102,8 +109,17 @@ public class EqualizerPane extends VBox {
         slider.setOrientation(Orientation.VERTICAL);
         slider.setPrefHeight(170);
         slider.setBlockIncrement(1);
-        slider.valueProperty().addListener((observable, oldValue, newValue) ->
-                viewModel.setBandGainDb(band, newValue.floatValue()));
+        slider.valueProperty().addListener((observable, oldValue, newValue) -> {
+            if (updatingControls) {
+                return;
+            }
+            boolean clamped = viewModel.setBandGainDb(band, newValue.floatValue());
+            presetBox.setValue(null);
+            if (clamped) {
+                context.setStatus("Еквалайзер: значення обмежено до "
+                        + formatGain(viewModel.getBandGainDb(band)) + " (діапазон -12…+12 дБ)");
+            }
+        });
         return slider;
     }
 

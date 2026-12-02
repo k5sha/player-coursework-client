@@ -219,6 +219,14 @@ public class PlayerControlBar extends VBox {
         updateSeekControls();
     }
 
+    public void onPlaybackError(Throwable error) {
+        if (error != null) {
+            context.setStatus("Помилка відтворення: " + ViewSupport.errorMessage(error));
+        }
+        playPauseButton.setText("[>]");
+        updateSeekControls();
+    }
+
     private void playNext() {
         try {
             Track track = viewModel.playNext();

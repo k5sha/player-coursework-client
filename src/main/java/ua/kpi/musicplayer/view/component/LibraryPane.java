@@ -27,6 +27,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import ua.kpi.musicplayer.audio.metadata.AudioMetadataReader;
 import ua.kpi.musicplayer.model.MediaInfoFormatter;
@@ -38,15 +39,25 @@ import ua.kpi.musicplayer.view.MainViewContext;
 import ua.kpi.musicplayer.viewmodel.MusicPlayerViewModel;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 public class LibraryPane extends VBox {
+
+    private static final Set<String> SUPPORTED_AUDIO_EXTENSIONS =
+            Set.of("mp3", "wav", "flac", "ogg", "aiff", "aif", "au");
 
     private final MainViewContext context;
     private final MusicPlayerViewModel viewModel;
@@ -59,6 +70,7 @@ public class LibraryPane extends VBox {
     private final Label trackDetailsLabel = new Label();
     private final Button addPlaylistButton = new Button("+");
     private final Button deletePlaylistButton = new Button("-");
+    private final Button addFolderButton = new Button("+ Додати папку");
 
     private boolean updatingPlaylistSelection;
     private int contextTrackIndex = -1;
@@ -177,7 +189,8 @@ public class LibraryPane extends VBox {
         selectionLabel.getStyleClass().add("muted-label");
         Button addFilesButton = new Button("+ Додати файли");
         addFilesButton.setOnAction(event -> chooseFiles());
-        HBox toolbar = new HBox(8, filterField, addFilesButton, selectionLabel);
+        addFolderButton.setOnAction(event -> chooseFolder());
+        HBox toolbar = new HBox(8, filterField, addFilesButton, addFolderButton, selectionLabel);
         HBox.setHgrow(filterField, Priority.ALWAYS);
         toolbar.setAlignment(Pos.CENTER_LEFT);
 
@@ -449,7 +462,7 @@ public class LibraryPane extends VBox {
         dialog.setHeaderText(null);
         dialog.setContentText("Назва:");
         dialog.initOwner(getScene().getWindow());
-        dialog.getDialogPane().getStylesheets().add(ViewSupport.stylesheetUrl());
+        dialog.getDialogPane().getStylesheets().add(context.stylesheetUrl());
 
         Optional<String> result = dialog.showAndWait();
         if (result.isEmpty() || result.get().isBlank()) {
@@ -651,27 +664,76 @@ public class LibraryPane extends VBox {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Обрати аудіофайли");
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(
-                "Аудіофайли", "*.mp3", "*.wav", "*.flac", "*.ogg", "*.aiff", "*.au"));
+                "Аудіофайли", "*.mp3", "*.wav", "*.flac", "*.ogg", "*.aiff", "*.aif", "*.au"));
 
         List<File> files = chooser.showOpenMultipleDialog(getScene().getWindow());
         if (files == null || files.isEmpty()) {
             return;
         }
 
-        List<Track> addedTracks = new ArrayList<>();
-        for (File file : files) {
-            addedTracks.add(AudioMetadataReader.read(file));
+        context.setStatus("Читання метаданих: " + files.size() + " файлів...");
+        CompletableFuture.supplyAsync(() -> files.stream()
+                        .map(AudioMetadataReader::read)
+                        .toList())
+                .whenComplete((tracks, error) -> Platform.runLater(
+                        () -> finishImport(tracks, error, "Додано файлів")));
+    }
+
+    private void chooseFolder() {
+        DirectoryChooser chooser = new DirectoryChooser();
+        chooser.setTitle("Обрати папку з аудіофайлами");
+        File directory = chooser.showDialog(getScene().getWindow());
+        if (directory == null) {
+            return;
+        }
+
+        context.setStatus("Сканування папки: " + directory.getName() + "...");
+        CompletableFuture.supplyAsync(() -> scanFolder(directory.toPath()))
+                .whenComplete((tracks, error) -> Platform.runLater(
+                        () -> finishImport(tracks, error, "Додано з папки")));
+    }
+
+    private static List<Track> scanFolder(Path root) {
+        try (Stream<Path> paths = Files.walk(root)) {
+            return paths.filter(Files::isRegularFile)
+                    .filter(LibraryPane::isSupportedAudio)
+                    .sorted()
+                    .map(path -> AudioMetadataReader.read(path.toFile()))
+                    .toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Не вдалося просканувати папку " + root, e);
+        }
+    }
+
+    private static boolean isSupportedAudio(Path path) {
+        String name = path.getFileName() == null ? "" : path.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        if (dot < 0 || dot == name.length() - 1) {
+            return false;
+        }
+        return SUPPORTED_AUDIO_EXTENSIONS.contains(
+                name.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    private void finishImport(List<Track> tracks, Throwable error, String action) {
+        if (error != null) {
+            context.setStatus("Не вдалося додати файли: " + ViewSupport.errorMessage(error));
+            return;
+        }
+        if (tracks == null || tracks.isEmpty()) {
+            context.setStatus("Аудіофайлів не знайдено");
+            return;
         }
 
         try {
-            viewModel.addTracksAndSave(addedTracks);
+            viewModel.addTracksAndSave(tracks);
         } catch (RuntimeException e) {
             context.setStatus("Не вдалося зберегти треки: " + e.getMessage());
             return;
         }
 
         refreshRows(true);
-        context.setStatus("Додано: " + addedTracks.size() + " — синхронізація з сервером...");
+        context.setStatus(action + ": " + tracks.size() + " — синхронізація з сервером...");
         context.runBackgroundSync(false);
     }
 

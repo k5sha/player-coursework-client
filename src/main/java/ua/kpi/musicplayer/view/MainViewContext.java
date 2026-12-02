@@ -11,6 +11,8 @@ public interface MainViewContext {
 
     void runBackgroundSync(boolean manual);
 
+    String stylesheetUrl();
+
     LibraryPane libraryPane();
 
     RadioPane radioPane();

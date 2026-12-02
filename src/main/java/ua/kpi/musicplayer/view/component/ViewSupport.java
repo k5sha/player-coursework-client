@@ -56,6 +56,11 @@ public final class ViewSupport {
     }
 
     public static String stylesheetUrl() {
-        return ViewSupport.class.getResource("/ua/kpi/musicplayer/view/styles.css").toExternalForm();
+        return stylesheetUrl("styles.css");
+    }
+
+    public static String stylesheetUrl(String resourceName) {
+        return ViewSupport.class.getResource(
+                "/ua/kpi/musicplayer/view/" + resourceName).toExternalForm();
     }
 }

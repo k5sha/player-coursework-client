@@ -61,11 +61,14 @@ public class Equalizer {
     private final double[] lowState = new double[2];
     private final double[] highState = new double[2];
 
-    public void setBandGainDb(int band, float gainDb) {
+    public boolean setBandGainDb(int band, float gainDb) {
         checkBand(band);
+        float requested = Float.isFinite(gainDb) ? gainDb : 0.0f;
+        float normalized = Math.max(MIN_GAIN_DB, Math.min(MAX_GAIN_DB, requested));
         float[] updated = bandGainsDb.clone();
-        updated[band] = Math.max(MIN_GAIN_DB, Math.min(MAX_GAIN_DB, gainDb));
+        updated[band] = normalized;
         bandGainsDb = updated;
+        return normalized != requested;
     }
 
     public float getBandGainDb(int band) {
