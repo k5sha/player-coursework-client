@@ -9,7 +9,8 @@
 | Платформа | Файл | Формат |
 |---|---|---|
 | Windows | `MusicPlayer-1.0.0-windows-X64.zip` | готовий app-image з вбудованою Java |
-| macOS | `MusicPlayer-1.0.0-macos-X64.tar.gz` або `MusicPlayer-1.0.0-macos-ARM64.tar.gz` | `MusicPlayer.app` з вбудованою Java |
+| macOS (Apple Silicon) | `MusicPlayer-1.0.0-macos-ARM64.tar.gz` | `MusicPlayer.app` з вбудованою Java |
+| macOS (Intel) | `MusicPlayer-1.0.0-macos-X64.tar.gz` | `MusicPlayer.app` з вбудованою Java |
 | Linux | `MusicPlayer-1.0.0-linux-X64.tar.gz` | app-image з вбудованою Java |
 
 Java для запуску **не потрібна** — runtime входить до складу кожного пакета.
