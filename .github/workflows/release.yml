@@ -1,0 +1,140 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег для публікації (наприклад, v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+          - os: macos-latest
+            platform: macos
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build app image
+        run: mvn -B -DskipTests package
+
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          $appImage = Join-Path $PWD '..\dist\MusicPlayer'
+          if (-not (Test-Path $appImage)) { throw "App image not found: $appImage" }
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item packaging\README.txt (Join-Path $appImage 'README.txt') -Force
+          $asset = "release-assets/MusicPlayer-$version-windows-$env:RUNNER_ARCH.zip"
+          Compress-Archive -Path $appImage -DestinationPath $asset -Force
+          Write-Output "Created $asset"
+
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          src="../dist/MusicPlayer.app"
+          if [ ! -d "$src" ]; then
+            echo "App image not found: $src" >&2
+            exit 1
+          fi
+          rm -rf staging release-assets
+          mkdir -p staging release-assets
+          cp packaging/README.txt staging/README.txt
+          cp -R "$src" staging/
+          asset="release-assets/MusicPlayer-${version}-macos-${RUNNER_ARCH}.tar.gz"
+          tar -czf "$asset" -C staging .
+          echo "Created $asset"
+
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          src="../dist/MusicPlayer"
+          if [ ! -d "$src" ]; then
+            echo "App image not found: $src" >&2
+            exit 1
+          fi
+          rm -rf staging release-assets
+          mkdir -p staging release-assets
+          cp packaging/README.txt staging/README.txt
+          cp -R "$src" staging/
+          asset="release-assets/MusicPlayer-${version}-linux-${RUNNER_ARCH}.tar.gz"
+          tar -czf "$asset" -C staging .
+          echo "Created $asset"
+
+      - name: Upload release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ matrix.platform }}-${{ runner.arch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Resolve version
+        shell: bash
+        run: echo "VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Music Player ${{ env.VERSION }}
+          body_path: RELEASE.md
+          files: release-assets/*
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
