@@ -5,6 +5,8 @@
 ![Apache Maven](https://img.shields.io/badge/Maven-3.10.0-C71A36?logo=apachemaven&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-3.54.1-003B57?logo=sqlite&logoColor=white)
 
+> 🔗 **Сервер:** [k5sha/player-coursework-server](https://github.com/k5sha/player-coursework-server)
+
 # 💡 Ідея
 Ідея проєкту - спрощена модель домашнього стрімінгу. Централізований сервер зберігає музичну
 бібліотеку, а клієнт надає до неї доступ будь-де: треки автоматично кешуються локально, тож
@@ -63,35 +65,37 @@
 
 ## 🏛 Архітектура
 
-| Модуль | Призначення |
-|---|---|
-| **`player-core`** | Доменна логіка та бізнес-правила: відтворення (Java Sound), модель бібліотеки, черга відтворення, SQLite-сховище, REST-синхронізація, радіо |
-| **`player-ui`** | JavaFX-інтерфейс у стилі TUI, залежить лише від `player-core`, не навпаки |
+Клієнт — один Maven-модуль `player-coursework-client` (окремих модулів
+`player-core` / `player-ui` у поточній версії немає). Базовий пакет —
+`ua.kpi.musicplayer`.
 
-Пакети `player-core` (базовий - `ua.kpi.musicplayer`):
-
-| Пакет | Вміст |
+| Пакет | Призначення |
 |---|---|
-| `audio` | `SimpleAudioPlayer`, `AudioMetadataReader`, `Equalizer` |
-| `facade` | `MusicPlayerFacade` |
-| `model` | `Track`, `Playlist` |
-| `playback` | `PlaybackQueue`, `TrackIterator`, `QueueTrackIterator` |
-| `observer` | `PlayerObserver`, `PlayerState` |
-| `memento` | `PlayerMemento` |
-| `visitor` | `MediaInfoVisitor`, `SummaryMediaVisitor` |
-| `stream` | `RadioStation`, `RadioBrowserClient` |
-| `sync` | `TrackSyncClient`, `PlaylistSyncClient` |
-| `storage` | `TrackStorage` |
+| `ua.kpi.musicplayer` | `Launcher`, `MusicPlayerApplication` — точка входу та JavaFX-застосунок |
+| `audio.engine` | `SimpleAudioPlayer` — відтворення через Java Sound |
+| `audio.equalizer` | `Equalizer` — трисмуговий еквалайзер |
+| `audio.metadata` | `AudioMetadataReader` — читання метаданих аудіофайлів |
+| `audio.queue` | `PlaybackQueue`, `TrackCursor`, `QueueTrackCursor` — черга та обхід треків |
+| `config` | `AppConfig` — конфігурація клієнта |
+| `model` | `Track`, `Playlist`, `RadioStation`, `PlayerSnapshot`, `MediaInfoFormatter`, `MediaSummaryFormatter` |
+| `radio` | `RadioBrowserClient` — пошук радіостанцій |
+| `repository` | `TrackStorage`, `PlayerSnapshotStorage` — SQLite та збережений стан |
+| `service` | `TrackCatalogService` — операції з каталогом треків |
+| `sync` | `LibrarySyncService`, `TrackSyncClient`, `PlaylistSyncClient` та result-класи |
+| `util` | `RetryPolicy` — повторні спроби HTTP-запитів |
+| `view` | `MainView`, `MainViewContext` — головне вікно |
+| `view.component` | `LibraryPane`, `RadioPane`, `EqualizerPane`, `PlayerControlBar`, `ViewSupport` |
+| `viewmodel` | `MusicPlayerViewModel`, `PlayerState`, `PlayerStateListener` — стан і реакція UI |
 
 ## 🧩 Шаблони проєктування
 
 | Патерн | Реалізація | Застосування |
 |---|---|---|
-| **Facade** | `MusicPlayerFacade` | єдина точка доступу UI до відтворення, бібліотеки, кешу та синхронізації |
-| **Iterator** | `TrackIterator` + `QueueTrackIterator` | обхід черги відтворення, послідовний, з повтором, зі перемішуванням |
-| **Observer** | `PlayerObserver` + `PlayerState` | реакція інтерфейсу на зміни стану відтворення |
-| **Memento** | `PlayerMemento` | збереження/відновлення стану плеєра (позиція, гучність, режими, еквалайзер) |
-| **Visitor** | `MediaInfoVisitor` + `SummaryMediaVisitor` | форматування відомостей про трек і радіостанцію |
+| **Iterator** | `TrackCursor` + `QueueTrackCursor` | послідовний обхід черги з урахуванням повтору та перемішування |
+| **Memento** | `PlayerSnapshot` + `PlayerSnapshotStorage` | збереження/відновлення позиції, гучності, режимів та еквалайзера |
+| **Observer** | `PlayerState` + `PlayerStateListener` | реакція інтерфейсу на зміни стану відтворення |
+| **Strategy / Visitor** | `MediaInfoFormatter` + `MediaSummaryFormatter` | взаємозамінне форматування відомостей про трек і радіостанцію |
+| **MVVM** | `MusicPlayerViewModel` + `view.*` | відокремлення стану та логіки від JavaFX-інтерфейсу |
 
 ## 🛠 Технології
 
@@ -106,8 +110,9 @@
 
 ## 🌐 Взаємодія з сервером
 
-Клієнт працює з медіасервером **`player-coursework-server`**, за замовчуванням
-`http://localhost:8080`:
+Клієнт працює з медіасервером
+**[`player-coursework-server`](https://github.com/k5sha/player-coursework-server)**,
+за замовчуванням `http://localhost:8080`:
 
 | Метод | Ендпоінт | Призначення |
 |---|---|---|
@@ -133,21 +138,21 @@
 
 ## 🚀 Збірка та запуск
 
-**Вимоги:** JDK 25, Apache Maven. Сервер `player-coursework-server` - необов'язковий
-(без нього клієнт працює в локальному режимі).
+**Вимоги:** JDK 25, Apache Maven. Сервер
+[`player-coursework-server`](https://github.com/k5sha/player-coursework-server) —
+необов'язковий (без нього клієнт працює в локальному режимі).
 
 ```bash
-# 1. Зібрати та встановити модулі у локальний репозиторій Maven
-mvn install -DskipTests
+# Зібрати клієнт і створити app-image через jpackage
+mvn -B -DskipTests package
 
-# 2. Запустити JavaFX-клієнт
-mvn -pl player-ui javafx:run
+# Запустити JavaFX-клієнт у режимі розробки
+mvn javafx:run
 ```
 
-Перевірка збірки без запуску: `mvn test-compile` з кореня проєкту.
-
-Додатково: у `player-core` є консольний демо-плеєр `ua.kpi.musicplayer.Main` - приймає шлях до
-аудіофайлу аргументом і відтворює його без графічного інтерфейсу.
+Готовий app-image з'являється в `../dist/MusicPlayer` (Windows/Linux) або
+`../dist/MusicPlayer.app` (macOS). Перевірка компіляції та тестів:
+`mvn test-compile` і `mvn test` з кореня проєкту.
 
 ## ⌨️ Гарячі клавіші
 
@@ -159,25 +164,77 @@ mvn -pl player-ui javafx:run
 
 ## 📂 Структура проєкту
 
-```
+```text
 player-coursework-client/
-├── pom.xml                          
-├── player-core/                     #
-│   └── src/main/java/ua/kpi/musicplayer/
-│       ├── Main.java                # консольний демо-плеєр
-│       ├── audio/                   # відтворення, метадані, еквалайзер
-│       ├── facade/                  # MusicPlayerFacade
-│       ├── model/                   # Track, Playlist
-│       ├── playback/                # черга та ітератори
-│       ├── observer/                # спостерігачі стану
-│       ├── memento/                 # збереження стану
-│       ├── visitor/                 # форматувачі
-│       ├── stream/                  # радіо
-│       ├── sync/                    # REST-синхронізація з сервером
-│       └── storage/                 # SQLite-сховище
-└── player-ui/                       # JavaFX-клієнт
-    └── src/main/
-        ├── java/ua/kpi/musicplayer/ui/    # MusicPlayerApplication, MainView
-        └── resources/ua/kpi/musicplayer/ui/styles.css
+├── .github/
+│   └── workflows/
+│       └── release.yml                  # CI: релізи для Windows/macOS/Linux
+├── .gitattributes                       # LF/CRLF для скриптів
+├── .gitignore
+├── docs/
+│   └── screenshot.png                   # скріншот інтерфейсу
+├── packaging/
+│   └── README.txt                       # README для архівів релізу
+├── pom.xml                              # Maven-конфігурація
+├── README.md
+├── RELEASE.md                           # інструкції до релізу
+└── src/
+    ├── main/
+    │   ├── java/ua/kpi/musicplayer/
+    │   │   ├── Launcher.java            # точка входу
+    │   │   ├── MusicPlayerApplication.java
+    │   │   ├── audio/
+    │   │   │   ├── engine/SimpleAudioPlayer.java
+    │   │   │   ├── equalizer/Equalizer.java
+    │   │   │   ├── metadata/AudioMetadataReader.java
+    │   │   │   └── queue/
+    │   │   │       ├── PlaybackQueue.java
+    │   │   │       ├── TrackCursor.java
+    │   │   │       └── QueueTrackCursor.java
+    │   │   ├── config/AppConfig.java
+    │   │   ├── model/
+    │   │   │   ├── Track.java
+    │   │   │   ├── Playlist.java
+    │   │   │   ├── RadioStation.java
+    │   │   │   ├── PlayerSnapshot.java
+    │   │   │   ├── MediaInfoFormatter.java
+    │   │   │   └── MediaSummaryFormatter.java
+    │   │   ├── radio/RadioBrowserClient.java
+    │   │   ├── repository/
+    │   │   │   ├── TrackStorage.java
+    │   │   │   └── PlayerSnapshotStorage.java
+    │   │   ├── service/TrackCatalogService.java
+    │   │   ├── sync/
+    │   │   │   ├── LibrarySyncService.java
+    │   │   │   ├── TrackSyncClient.java
+    │   │   │   ├── TrackSyncResult.java
+    │   │   │   ├── TrackUploadResult.java
+    │   │   │   ├── PlaylistSyncClient.java
+    │   │   │   └── PlaylistSyncResult.java
+    │   │   ├── util/RetryPolicy.java
+    │   │   ├── view/
+    │   │   │   ├── MainView.java
+    │   │   │   ├── MainViewContext.java
+    │   │   │   └── component/
+    │   │   │       ├── LibraryPane.java
+    │   │   │       ├── RadioPane.java
+    │   │   │       ├── EqualizerPane.java
+    │   │   │       ├── PlayerControlBar.java
+    │   │   │       └── ViewSupport.java
+    │   │   └── viewmodel/
+    │   │       ├── MusicPlayerViewModel.java
+    │   │       ├── PlayerState.java
+    │   │       └── PlayerStateListener.java
+    │   └── resources/ua/kpi/musicplayer/view/
+    │       ├── styles.css
+    │       └── styles-light.css
+    └── test/java/ua/kpi/musicplayer/
+        ├── audio/
+        │   ├── equalizer/EqualizerTest.java
+        │   └── queue/QueueTrackCursorTest.java
+        ├── config/AppConfigTest.java
+        └── repository/PlayerSnapshotStorageTest.java
 ```
+
+`target/` і `../dist/` створюються під час збірки.
 
